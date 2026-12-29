@@ -209,7 +209,7 @@ mod tests {
         restore(&input, &expected);
     }
     fn restore(input: &[u8], expected: &[u8]) {
-        let d = tempfile::tempdir_in("target").unwrap();
+        let d = tempfile::tempdir_in(crate::test_root()).unwrap();
         let path = d.path().join("card.img");
         std::fs::write(&path, input).unwrap();
         let src = Source::image(path).unwrap();
@@ -425,7 +425,7 @@ fn more_formats() {
         }
         let len = b.len() - pos;
         b.extend([0; 50]);
-        let dir = tempfile::tempdir_in("target").unwrap();
+        let dir = tempfile::tempdir_in(crate::test_root()).unwrap();
         let p = dir.path().join("card.img");
         std::fs::write(&p, b).unwrap();
         let job = start(Source::image(p).unwrap(), Work::Scan(2));

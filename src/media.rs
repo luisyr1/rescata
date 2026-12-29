@@ -503,6 +503,6 @@ pub fn check_space(dir: &Path, needed: u64) -> io::Result<()> {
 #[cfg(test)]
 #[test]
 fn unavailable_space() {
-    assert!(check_space(Path::new("target"), u64::MAX).is_err());
-    check_space(Path::new("target"), 1).unwrap()
+    assert!(check_space(crate::test_root(), u64::MAX).is_err());
+    check_space(crate::test_root(), 1).unwrap()
 }

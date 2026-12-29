@@ -156,7 +156,7 @@ impl Task {
 #[cfg(test)]
 #[test]
 fn dmg_roundtrip() {
-    let dir = tempfile::tempdir_in("target").unwrap();
+    let dir = tempfile::tempdir_in(crate::test_root()).unwrap();
     let root = dir.path();
     let raw = vec![73u8; 65536];
     let mut enc = flate2::write::ZlibEncoder::new(vec![], Default::default());

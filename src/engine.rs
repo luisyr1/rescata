@@ -939,7 +939,7 @@ mod tests {
     }
     #[test]
     fn virtual_disk() {
-        let d = tempfile::tempdir_in("target").unwrap();
+        let d = tempfile::tempdir_in(crate::test_root()).unwrap();
         let path = d.path().join("card.vmdk");
         std::fs::write(
             &path,
@@ -969,7 +969,7 @@ RW 16384 FLAT "card-flat.vmdk" 0
         assert!(run(&source, Work::Convert(out)).2.is_err());
     }
     fn temp() -> PathBuf {
-        let dir = PathBuf::from("target").join(format!(
+        let dir = crate::test_root().join(format!(
             "test-{}-{:?}",
             std::process::id(),
             std::thread::current().id()
@@ -1156,7 +1156,7 @@ mod format_tests {
         let source = Source::image(input.join(format!("{format}.img"))).unwrap();
         let bytes = std::fs::read(&source.path).unwrap();
         let (found, stamp) = execute(&source, Work::Scan(1));
-        let dir = tempfile::tempdir_in("target").unwrap();
+        let dir = tempfile::tempdir_in(crate::test_root()).unwrap();
         let deleted: Vec<Item> = found.into_iter().filter(|i| i.status == 0).collect();
         for name in names {
             assert!(
@@ -1194,7 +1194,7 @@ mod format_tests {
     }
     #[test]
     fn missing_partition_table() {
-        let dir = tempfile::tempdir_in("target").unwrap();
+        let dir = tempfile::tempdir_in(crate::test_root()).unwrap();
         for name in ["ntfs", "apfs", "exfat", "hfs", "ext4"] {
             let mut bytes = vec![0; 63 * 512];
             let vol = std::fs::read(format!("tests/images/{name}.img")).unwrap();
@@ -1225,7 +1225,7 @@ mod format_tests {
         b[entry + 28..entry + 32].copy_from_slice(&768u32.to_le_bytes());
         let second = (97 + next - 2) * 512;
         b[second..second + 256].fill(42);
-        let d = tempfile::tempdir_in("target").unwrap();
+        let d = tempfile::tempdir_in(crate::test_root()).unwrap();
         let p = d.path().join("test.img");
         std::fs::write(&p, b).unwrap();
         let src = Source::image(p).unwrap();

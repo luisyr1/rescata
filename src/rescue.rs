@@ -293,7 +293,7 @@ mod tests {
     }
     #[test]
     fn interruption_and_resume() {
-        let d = tempfile::tempdir_in("target").unwrap();
+        let d = tempfile::tempdir_in(crate::test_root()).unwrap();
         let p = d.path().join("vol.img");
         let t = task();
         let total = 18 * 1024 * 1024;
@@ -332,7 +332,7 @@ mod tests {
     }
     #[test]
     fn unreadable_run_stops() {
-        let d = tempfile::tempdir_in("target").unwrap();
+        let d = tempfile::tempdir_in(crate::test_root()).unwrap();
         let p = d.path().join("rescue.img");
         let failure = task()
             .stream(&p, 65536, 4096, false, false, |pos, b| {
@@ -358,7 +358,7 @@ mod tests {
     }
     #[test]
     fn sector_isolation() {
-        let d = tempfile::tempdir_in("target").unwrap();
+        let d = tempfile::tempdir_in(crate::test_root()).unwrap();
         let p = d.path().join("vol.img");
         let mut once = true;
         let msg = task()

@@ -1543,6 +1543,14 @@ impl eframe::App for App {
     }
 }
 #[cfg(test)]
+fn test_root() -> &'static std::path::Path {
+    // Cargo may store the build output elsewhere on a clean checkout.
+    let path = std::path::Path::new("target");
+    std::fs::create_dir_all(path).unwrap();
+    path
+}
+
+#[cfg(test)]
 mod ui_tests {
     use super::*;
     fn frame(ctx: &Context, app: &mut App, events: Vec<egui::Event>) {
@@ -1610,7 +1618,7 @@ mod ui_tests {
         frame(&ctx, &mut a, vec![]);
         press(&ctx, &mut a, 90., 262.);
         assert_eq!(a.page, 12);
-        let tmp = tempfile::tempdir_in("target").unwrap();
+        let tmp = tempfile::tempdir_in(crate::test_root()).unwrap();
         let result = tools::compare::demo(tmp.path(), &tools::Control::default()).unwrap();
         a.bench.test_report(result);
         #[cfg(target_os = "macos")]

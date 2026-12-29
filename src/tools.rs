@@ -566,7 +566,7 @@ pub fn assemble(
 mod tests {
     use super::*;
     fn tmp() -> tempfile::TempDir {
-        tempfile::tempdir_in("target").unwrap()
+        tempfile::tempdir_in(crate::test_root()).unwrap()
     }
     #[test]
     fn raid_layouts() {
@@ -806,7 +806,7 @@ mod access_tests {
     }
     #[test]
     fn reject_invalid_volume() {
-        let d = tempfile::tempdir_in("target").unwrap();
+        let d = tempfile::tempdir_in(crate::test_root()).unwrap();
         let src = d.path().join("input");
         let out = d.path().join("output");
         for signature in [false, true] {

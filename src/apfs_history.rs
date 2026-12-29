@@ -293,7 +293,7 @@ mod tests {
         }
         raw[5 * 4096..6 * 4096].fill(42);
         raw[4 * 4096..4 * 4096 + 4].copy_from_slice(b"done");
-        let d = tempfile::tempdir_in("target").unwrap();
+        let d = tempfile::tempdir_in(crate::test_root()).unwrap();
         let path = d.path().join("history.img");
         std::fs::write(&path, &raw).unwrap();
         let s = Source::image(path.clone()).unwrap();

@@ -146,7 +146,7 @@ mod tests {
     }
     #[test]
     fn detect_and_order() {
-        let temp = tempfile::tempdir_in("target").unwrap();
+        let temp = tempfile::tempdir_in(crate::test_root()).unwrap();
         let a = temp.path().join("a");
         let b = temp.path().join("b");
         fs::write(&a, member(0, 7)).unwrap();

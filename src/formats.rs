@@ -472,7 +472,7 @@ mod tests {
     use super::*;
     use std::fs;
     fn scan(entries: &[(&str, Vec<u8>)]) {
-        let d = tempfile::tempdir_in("target").unwrap();
+        let d = tempfile::tempdir_in(crate::test_root()).unwrap();
         let mut bytes = vec![0; CHUNK - 2];
         let mut offsets = vec![];
         for (_, data) in entries {
@@ -580,7 +580,7 @@ mod tests {
             b.extend(*m);
             b.extend([255; 120])
         }
-        let dir = tempfile::tempdir_in("target").unwrap();
+        let dir = tempfile::tempdir_in(crate::test_root()).unwrap();
         let path = dir.path().join("broken");
         fs::write(&path, b).unwrap();
         let job = start(Source::image(path).unwrap(), Work::Scan(2));
@@ -598,7 +598,7 @@ mod tests {
     }
     #[test]
     fn docs_and_images() {
-        let d = tempfile::tempdir_in("target").unwrap();
+        let d = tempfile::tempdir_in(crate::test_root()).unwrap();
         let path = d.path().join("db");
         rusqlite::Connection::open(&path)
             .unwrap()

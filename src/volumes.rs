@@ -299,7 +299,7 @@ pub mod apple {
 #[cfg(test)]
 #[test]
 fn luks_invalid() {
-    let d = tempfile::tempdir_in("target").unwrap();
+    let d = tempfile::tempdir_in(crate::test_root()).unwrap();
     let p = d.path().join("not-luks");
     let out = d.path().join("out");
     fs::write(&p, [0; 1024]).unwrap();

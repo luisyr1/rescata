@@ -96,7 +96,7 @@ mod tests {
     use super::*;
     #[test]
     fn ios_and_android() {
-        let d = tempfile::tempdir_in("target").unwrap();
+        let d = tempfile::tempdir_in(crate::test_root()).unwrap();
         let root = d.path().canonicalize().unwrap();
         let ctl = Control::default();
         for (file, sql) in [

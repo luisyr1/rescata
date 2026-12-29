@@ -191,7 +191,7 @@ mod tests {
     use super::*;
     #[test]
     fn benchmark() {
-        let d = tempfile::tempdir_in("target").unwrap();
+        let d = tempfile::tempdir_in(crate::test_root()).unwrap();
         let r = demo(d.path(), &Control::default()).unwrap();
         assert_eq!(r.matches.len(), 7);
         assert!(r.missing.is_empty());
