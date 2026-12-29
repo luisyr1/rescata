@@ -1,0 +1,32 @@
+[package]
+name = "rescata"
+version = "0.4.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+eframe = { version = "0.31.1", default-features = false, features = ["glow","default_fonts","wayland","x11"] }
+winit = "0.30"
+image = { version = "0.25", default-features = false, features = ["png","jpeg","gif","bmp","webp"] }
+rfd = "0.15"
+serde = {version = "1", features = ["derive"]}
+serde_json = "1"
+memchr = "2"
+crc32fast = "1"
+aho-corasick = "1"
+unearth = {version = "0.4", default-features=false}
+inodex = "0.1"
+rusqlite = { version = "0.43", features = ["bundled"] }
+trash = "5"
+plist = "1"
+flate2 = "1"
+lzfse_rust = "0.2"
+sha2 = "0.10"
+zeroize = "1"
+tempfile = "3"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }

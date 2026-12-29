@@ -1,0 +1,44 @@
+name: Compilar Rescata
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Preparar escritorio Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1-mesa-dev libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev pkg-config
+      - name: Preparar Rust
+        run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Pruebas sobre imágenes locales
+        run: cargo test --locked
+      - name: Aplicación
+        run: cargo build --locked --release
+      - name: Empaquetar para macOS
+        if: runner.os == 'macOS'
+        run: |
+          sh packaging/mac.sh
+          mkdir -p dist
+          ditto -c -k --keepParent Rescata.app dist/Rescata.zip
+      - name: Empaquetar para Windows
+        if: runner.os == 'Windows'
+        run: |
+          New-Item -ItemType Directory -Path dist
+          Compress-Archive -Path target/release/rescata.exe,LICENSE,README.md,packaging/licenses -DestinationPath dist/Rescata.zip
+      - name: Empaquetar para Linux
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p dist
+          tar -czf dist/Rescata.tar.gz LICENSE README.md packaging/licenses -C target/release rescata
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rescata-${{ matrix.os }}
+          path: dist/

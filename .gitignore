@@ -1,0 +1,21 @@
+/target/
+/shots/
+*.log
+/Rescata.app/
+!tests/images/logs/app.log
+/dist/
+
+# Local evidence, snapshots, credentials and generated recovery sessions
+/MECHANICS.md
+/mechanics.json
+.DS_Store
+.env
+.env.*
+*.rescata
+*.rescate
+*.key
+*.pem
+*.p12
+*.dmg
+*.img
+!/tests/images/*.img

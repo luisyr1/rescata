@@ -1,0 +1,1 @@
+Synthetic data generated locally with the MIT-licensed test image builders of unearth 0.4.0, copyright 2026 Marcel Roozekrans. See packaging/licenses/unearth.txt. These are isolated samples of specific structures, not complete mountable disks. APFS exercises container discovery only. Expected bytes for the four other formats came from the corresponding recovery tests.

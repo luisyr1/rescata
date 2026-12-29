@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Rescata</string>
+  <key>CFBundleDisplayName</key><string>Rescata</string>
+  <key>CFBundleIdentifier</key><string>org.rescata.desktop</string>
+  <key>CFBundleExecutable</key><string>Rescata</string>
+  <key>CFBundleIconFile</key><string>Rescata.icns</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleVersion</key><string>4</string>
+  <key>CFBundleShortVersionString</key><string>0.4.0</string>
+  <key>CFBundleDevelopmentRegion</key><string>es</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSRemovableVolumesUsageDescription</key><string>Leer la unidad elegida y guardar en el destino que selecciones.</string>
+  <key>NSHumanReadableCopyright</key><string>Rescata · GNU GPL v3 o posterior</string>
+</dict>
+</plist>
