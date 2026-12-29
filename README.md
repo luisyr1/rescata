@@ -1,4 +1,4 @@
-# Rescata 0.4
+# Rescata 0.5
 
 Aplicación libre de recuperación de archivos en Rust con egui. Licencia GNU GPL v3 o posterior. Versión en pruebas. La compilación local para macOS usa una firma ad hoc sin notarizar.
 
@@ -6,7 +6,7 @@ Aplicación libre de recuperación de archivos en Rust con egui. Licencia GNU GP
 
 1. Abre Rescata y deja seleccionada **Tarjeta de práctica**.
 2. Pulsa **Buscar archivos** con el análisis completo. La imagen sintética contiene tres entradas borradas, dos existentes y otra foto sin entrada en el directorio. La última es otra copia de una de las fotos.
-3. Pulsa una fila para comprobar la vista previa. Marca los archivos y elige una carpeta vacía con **Recuperar archivos**.
+3. En **Formato** puedes filtrar por la extensión exacta y ver las cantidades por formato. Pulsa una fila para comprobar la vista previa. Marca los archivos y elige una carpeta vacía con **Recuperar archivos**.
 4. Si guardas el análisis, podrás abrirlo desde **Sesiones** al seleccionar el mismo origen. Las sesiones guardan nombres, posiciones y tamaños, sin incluir el contenido. Usa únicamente sesiones de confianza. La comprobación de identidad compara el tamaño y tres muestras del origen. No detecta todos los cambios.
 
 ## Verificar archivos
@@ -34,6 +34,7 @@ Una unidad en uso puede cambiar durante el análisis. El análisis normal se det
 - **Historial APFS** comprueba el identificador, la versión y la suma de comprobación de nodos antiguos de un mismo contenedor. Busca registros de archivo con nombre, tamaño y mapa completo de fragmentos en la misma hoja sustituida. Omite registros cifrados, comprimidos o dispersos. Puede encontrar versiones antiguas de un archivo existente. Los bloques reutilizados podrían contener datos diferentes.
 - **Particiones perdidas** localiza inicios compatibles en múltiplos de 512 bytes, incluso sin tabla de particiones. Puede incluir volúmenes conocidos. Selecciona un volumen y recupéralo como imagen, luego ábrelo para buscar dentro. No se modifica la tabla de particiones.
 - **Profundo** busca cabeceras a cualquier desplazamiento. Reconoce PNG, JPEG, GIF, BMP, PDF, ZIP clásico, algunos documentos Office y ODT, WAV, AVI, WebP y algunos contenedores MOV, MP4, M4A, M4V, 3GP, MKV, WebM, TS y M2TS. MKV y WebM requieren tamaño de segmento conocido. TS y M2TS requieren al menos ocho paquetes consecutivos válidos. La reconstrucción por firmas no distingue archivos borrados de existentes. Puede producir resultados incompletos, por ejemplo con PDF incrementales, fragmentación o reutilización de bloques.
+- El modo profundo también reconoce TAR con cabecera ustar, GZIP, 7z, RAR clásico con marcador de final, CAB, XZ, RTF, DjVu, SQLite, PSD sin comprimir o con RLE, ICNS, FLV, MIDI, AIFF, AU, CAF y Ogg de un solo flujo. Estas lecturas requieren datos contiguos. GZIP se limita a 256 MiB de datos descomprimidos por miembro. La detección no garantiza que el archivo se abra. Conserva el original y verifica lo recuperado.
 - **Completo** combina las dos pasadas. El mismo archivo puede aparecer por nombre y por contenido. Un error de lectura o un formato no compatible puede dejar archivos fuera. Abre las imágenes BitLocker primero en su herramienta específica. Para discos físicos con permisos o lectura de metadatos limitados, trabaja con una imagen plana.
 - **Vista previa** muestra imágenes compatibles de hasta 16 MiB con límites de resolución y memoria. Para otros archivos intenta mostrar texto o los primeros bytes en hexadecimal.
 

@@ -11,7 +11,7 @@ use engine::{Event as Notice, Item, Job, Work};
 use media::Source;
 use paint::*;
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     path::PathBuf,
     sync::{atomic::Ordering, mpsc},
     time::Duration,
@@ -126,6 +126,8 @@ struct Results {
     chance: String,
     filter: usize,
     query: String,
+    extension: String,
+    extensions: BTreeMap<String, usize>,
     state: usize,
     bytes: usize,
     by_size: bool,
@@ -140,6 +142,7 @@ impl Results {
         }
         self.dirty = false;
         self.visible.clear();
+        self.extensions.clear();
         self.counts = [0; 7];
         let needle = self.query.trim().to_lowercase();
         for (i, item) in self.items.iter().enumerate() {
@@ -157,7 +160,15 @@ impl Results {
             if !needle.is_empty() && !item.relative().to_lowercase().contains(&needle) {
                 continue;
             }
+            let ext = item.ext();
+            let matches = self.extension.is_empty() || self.extension == ext;
             let g = item.group();
+            if !ext.is_empty() && (self.filter == 0 || self.filter == g) {
+                *self.extensions.entry(ext).or_default() += 1;
+            }
+            if !matches {
+                continue;
+            }
             self.counts[0] += 1;
             self.counts[g] += 1;
             if self.filter == 0 || self.filter == g {
@@ -443,6 +454,7 @@ impl App {
                 let active = self.r.filter == i;
                 if a.clicked() {
                     self.r.filter = i;
+                    self.r.extension.clear();
                     self.r.dirty = true
                 }
                 if active || a.hovered() {
@@ -520,7 +532,7 @@ impl App {
             }
         }
         line(&p, pos2(21., h - 89.), pos2(w - 21., h - 89.));
-        txt(&p, 24., h - 22., "Software libre   ·   v0.4.0", 12., MUTED);
+        txt(&p, 24., h - 22., "Software libre   ·   v0.5.0", 12., MUTED);
     }
     fn home(&mut self, ui: &mut Ui, a: Rect) {
         let p = ui.painter().clone();
@@ -932,10 +944,10 @@ impl App {
         for (i,(title,lines)) in [
  ("Antes de empezar",["Deja de usar la unidad si has perdido datos. Guarda lo recuperado en otro disco físico.","Rescate sustituye sectores ilegibles por ceros. Guarda el mapa .rescate junto a la imagen."]),
  ("1. Selecciona un origen",["Abre una imagen plana o un dispositivo con permisos de lectura. Puedes practicar con la tarjeta incluida.","Para conservar el original, crea una copia byte a byte y analiza esa imagen."]),
- ("2. Busca y revisa",["El rápido lee estructuras FAT, exFAT, NTFS, ext, HFS+ y APFS. APFS incluye instantáneas legibles.","El profundo reconoce fotos, PDF, ZIP, Office, WAV y vídeos como MP4, MOV, MKV, WebM y M2TS."]),
+ ("2. Busca y revisa",["El rápido lee estructuras FAT, exFAT, NTFS, ext, HFS+ y APFS. APFS incluye instantáneas legibles.","El profundo reconoce fotos, documentos, audio, vídeo, archivos comprimidos y bases SQLite."]),
  ("3. Guarda los archivos",["Pulsa una fila para previsualizarla. Marca las casillas y elige una carpeta en otra unidad.","Los datos fragmentados o sobrescritos pueden faltar o estar incompletos. Comprueba los resultados."]),
  ("Sesiones y privacidad",["Una sesión conserva la lista y las posiciones. Necesitarás el mismo origen para volver a abrirla.","Abre solo sesiones de confianza. El tratamiento de datos se realiza en tu equipo."]),
- ("Rescata 0.4.0",["Software libre bajo la licencia GNU GPL, versión 3 o posterior.","En Discos cifrados puedes consultar las opciones de apertura con tu clave."])
+ ("Rescata 0.5.0",["Software libre bajo la licencia GNU GPL, versión 3 o posterior.","En Discos cifrados puedes consultar las opciones de apertura con tu clave."])
  ].iter().enumerate(){
  let y=110.+i as f32*90.;
  txt(p,x,y,title,-16.,INK);
@@ -996,7 +1008,7 @@ impl App {
             |ui| {
                 ui.spacing_mut().interact_size.y = 34.;
                 ui.horizontal(|ui| {
-                    let width = (a.width() - 493.).max(152.);
+                    let width = (a.width() - 607.).max(108.);
                     let response = ui.add_sized(
                         [width, 34.],
                         TextEdit::singleline(&mut self.r.query)
@@ -1005,6 +1017,35 @@ impl App {
                             .hint_text("Buscar nombre o extensión"),
                     );
                     self.r.dirty |= response.changed();
+                    ComboBox::from_id_salt("extension")
+                        .width(106.)
+                        .truncate()
+                        .selected_text(if self.r.extension.is_empty() {
+                            "Formato".into()
+                        } else {
+                            format!(".{}", self.r.extension)
+                        })
+                        .show_ui(ui, |ui| {
+                            self.r.dirty |= ui
+                                .selectable_value(
+                                    &mut self.r.extension,
+                                    String::new(),
+                                    "Todos los formatos",
+                                )
+                                .changed();
+                            for (ext, count) in &self.r.extensions {
+                                if ui
+                                    .selectable_label(
+                                        self.r.extension == *ext,
+                                        format!(".{ext}  ·  {count}"),
+                                    )
+                                    .clicked()
+                                {
+                                    self.r.extension.clone_from(ext);
+                                    self.r.dirty = true;
+                                }
+                            }
+                        });
                     for (key, field, options) in [
                         (
                             "est",
@@ -1045,6 +1086,7 @@ impl App {
         );
         if reset {
             self.r.query.clear();
+            self.r.extension.clear();
             self.r.state = 0;
             self.r.bytes = 0;
             self.r.filter = 0;
@@ -1528,6 +1570,36 @@ mod ui_tests {
             );
         }
         frame(ctx, app, vec![]);
+    }
+    #[test]
+    fn exact_extension_and_counts() {
+        let mut r = Results {
+            dirty: true,
+            extension: "gz".into(),
+            items: ["index.gz.txt", "ARCHIVO.GZ", "datos.7z", "otro.gz"]
+                .into_iter()
+                .enumerate()
+                .map(|(i, name)| Item {
+                    name: name.into(),
+                    pos: 0,
+                    len: 10,
+                    status: i % 2,
+                    record: Default::default(),
+                })
+                .collect(),
+            ..Default::default()
+        };
+        r.update();
+        assert_eq!(r.visible, [1, 3]);
+        assert_eq!(r.extensions["gz"], 2);
+        assert_eq!(r.extensions["txt"], 1);
+        assert_eq!(r.counts[5], 2);
+        r.query = "arch".into();
+        r.state = 2;
+        r.dirty = true;
+        r.update();
+        assert_eq!(r.visible, [1]);
+        assert_eq!(r.extensions.len(), 1);
     }
     #[test]
     fn tools_navigation() {

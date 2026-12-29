@@ -4,6 +4,8 @@ mod apfs_history;
 mod catalog;
 #[path = "dmg.rs"]
 mod dmg;
+#[path = "formats.rs"]
+mod formats;
 #[path = "rescue.rs"]
 mod rescue;
 #[path = "video.rs"]
@@ -45,11 +47,12 @@ impl Item {
     }
     pub fn group(&self) -> usize {
         match self.ext().as_str() {
-            "png" | "jpg" | "bmp" | "gif" | "webp" | "jpeg" | "tif" => 1,
-            "pdf" | "txt" | "csv" | "doc" | "docx" | "pptx" | "xlsx" | "odt" => 2,
-            "mp4" | "avi" | "mov" | "webm" | "mkv" | "ts" | "m2ts" | "mts" | "m4v" | "3gp" => 3,
-            "wav" | "mp3" | "m4a" => 4,
-            "zip" | "7z" | "rar" => 5,
+            "png" | "jpg" | "bmp" | "gif" | "webp" | "jpeg" | "tif" | "tiff" | "icns" | "psd" => 1,
+            "pdf" | "txt" | "csv" | "doc" | "docx" | "pptx" | "xlsx" | "odt" | "djvu" | "rtf" => 2,
+            "mp4" | "avi" | "mov" | "webm" | "mkv" | "ts" | "m2ts" | "mts" | "m4v" | "3gp"
+            | "flv" | "ogv" => 3,
+            "wav" | "mp3" | "m4a" | "aif" | "aiff" | "au" | "mid" | "ogg" | "opus" | "caf" => 4,
+            "zip" | "7z" | "rar" | "tar" | "xz" | "cab" | "gz" => 5,
             _ => 6,
         }
     }
@@ -507,7 +510,8 @@ impl Task {
             b"ftyp",
             b"\x1a\x45\xdf\xa3",
         ];
-        let matcher = aho_corasick::AhoCorasick::new(patterns).unwrap();
+        let matcher =
+            aho_corasick::AhoCorasick::new(patterns.iter().chain(formats::MAGIC)).unwrap();
         let mut ts_skip = 0;
         let mut buf = vec![0; CHUNK + 576];
         let mut base = 0;
@@ -517,14 +521,16 @@ impl Task {
             let n = (m.len - base).min(buf.len() as u64) as usize;
             m.get(base, &mut buf[..n])?;
             self.transport(m, &buf[..n], base, &mut ts_skip)?;
-            for hit in matcher.find_iter(&buf[..n]) {
+            for hit in matcher.find_overlapping_iter(&buf[..n]) {
                 if hit.start() >= CHUNK {
                     break;
                 }
                 let id = hit.pattern().as_usize();
-                let Some(pos) =
-                    (base + hit.start() as u64).checked_sub(if id == 8 { 4 } else { 0 })
-                else {
+                let Some(pos) = (base + hit.start() as u64).checked_sub(match id {
+                    8 => 4,
+                    10 => 257,
+                    _ => 0,
+                }) else {
                     continue;
                 };
                 if pos < skip {
@@ -750,6 +756,7 @@ impl Task {
                 }
                 ("bmp", n)
             }
+            10.. => return self.more(m, id - 10, p),
             9 => return video::ebml(m, p),
             8 => {
                 let mut q = p;
@@ -788,7 +795,6 @@ impl Task {
                     q - p,
                 )
             }
-            _ => return Ok(None),
         };
         Ok(Some(result))
     }

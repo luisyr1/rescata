@@ -8,8 +8,8 @@
   <key>CFBundleExecutable</key><string>Rescata</string>
   <key>CFBundleIconFile</key><string>Rescata.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleVersion</key><string>4</string>
-  <key>CFBundleShortVersionString</key><string>0.4.0</string>
+  <key>CFBundleVersion</key><string>5</string>
+  <key>CFBundleShortVersionString</key><string>0.5.0</string>
   <key>CFBundleDevelopmentRegion</key><string>es</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSRemovableVolumesUsageDescription</key><string>Leer la unidad elegida y guardar en el destino que selecciones.</string>
