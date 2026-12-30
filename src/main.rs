@@ -4,6 +4,7 @@ mod media;
 #[cfg(target_os = "macos")]
 mod offscreen;
 mod paint;
+mod preview;
 mod tools;
 mod workbench;
 use eframe::egui::{self, *};
@@ -11,7 +12,7 @@ use engine::{Event as Notice, Item, Job, Work};
 use media::Source;
 use paint::*;
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     path::PathBuf,
     sync::{atomic::Ordering, mpsc},
     time::Duration,
@@ -123,6 +124,13 @@ struct Results {
     selected: HashSet<usize>,
     focus: Option<usize>,
     preview: Option<Preview>,
+    loader: Option<preview::Loader>,
+    preview_pending: HashSet<usize>,
+    thumb_pending: HashSet<usize>,
+    thumbs: HashMap<usize, Option<TextureHandle>>,
+    thumb_order: VecDeque<usize>,
+    grid: bool,
+    scroll_y: f32,
     chance: String,
     filter: usize,
     query: String,
@@ -177,62 +185,121 @@ impl Results {
         }
         if self.by_size {
             self.visible
-                .sort_unstable_by_key(|&i| std::cmp::Reverse(self.items[i].len))
+                .sort_unstable_by_key(|&i| (std::cmp::Reverse(self.items[i].len), i))
+        }
+        if self.focus.is_some_and(|i| !self.visible.contains(&i)) {
+            self.focus = None;
+            self.preview = None;
+            self.chance.clear();
         }
     }
-    fn preview(&mut self, ctx: &Context, id: usize) {
-        self.focus = Some(id);
-        let item = &self.items[id];
-        self.chance = "Sin determinar".into();
-        let mut read = || -> std::io::Result<Preview> {
-            let mut m = self.source.as_ref().unwrap().open()?;
-            let photo = item.group() == 1 && item.len <= 16777216;
-            let mut data = vec![0; if photo { item.len } else { item.len.min(1024) } as usize];
-            item.read_preview(&mut m, &mut data)?;
-            self.chance = if data.iter().all(|v| *v == 0) {
-                "Baja · muestra nula"
-            } else if item.status == 1 {
-                "Alta · legible"
-            } else {
-                "Media · datos parciales"
-            }
-            .into();
-            if photo {
-                let mut reader =
-                    image::ImageReader::new(std::io::Cursor::new(&data)).with_guessed_format()?;
-                let mut lim = image::Limits::default();
-                lim.max_alloc = Some(96 * 1024 * 1024);
-                lim.max_image_width = Some(8192);
-                lim.max_image_height = Some(8192);
-                reader.limits(lim);
-                if let Ok(img) = reader.decode() {
-                    self.chance = "Alta · imagen legible".into();
-                    let thumb = img.thumbnail(620, 520).into_rgba8();
-                    let pic = ColorImage::from_rgba_unmultiplied(
-                        [thumb.width() as usize, thumb.height() as usize],
-                        thumb.as_raw(),
-                    );
-                    return Ok(Preview::Photo(ctx.load_texture(
-                        "vista",
+    fn preview(&mut self, id: usize) {
+        if self.focus != Some(id) {
+            self.focus = Some(id);
+            self.preview = None;
+            self.chance = "Calculando…".into();
+        }
+    }
+    fn poll_previews(&mut self, ctx: &Context) {
+        if self.loader.is_none()
+            && let Some(src) = &self.source
+        {
+            self.loader = Some(preview::Loader::new(src.clone(), ctx.clone()));
+        }
+        let Some(loader) = &self.loader else {
+            return;
+        };
+        loop {
+            let reply = match loader.rx.try_recv() {
+                Ok(reply) => reply,
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.preview_pending.clear();
+                    self.thumb_pending.clear();
+                    self.loader = None;
+                    if self.focus.is_some() && self.preview.is_none() {
+                        self.preview = Some(Preview::Text(
+                            "No se pudo completar la vista previa.".into(),
+                        ));
+                        self.chance = "Sin determinar".into();
+                    }
+                    return;
+                }
+            };
+            if reply.thumbnail {
+                self.thumb_pending.remove(&reply.id);
+                let texture = match reply.data {
+                    Some(preview::Data::Photo(pic)) => Some(ctx.load_texture(
+                        format!("miniatura-{}", reply.id),
                         pic,
                         Default::default(),
-                    )));
+                    )),
+                    _ => None,
+                };
+                self.thumbs.insert(reply.id, texture);
+                self.thumb_order.push_back(reply.id);
+                while self.thumb_order.len() > 128 {
+                    if let Some(old) = self.thumb_order.pop_front() {
+                        self.thumbs.remove(&old);
+                    }
+                }
+            } else {
+                self.preview_pending.remove(&reply.id);
+                if self.focus == Some(reply.id) {
+                    self.chance = reply.chance;
+                    self.preview = reply.data.map(|d| match d {
+                        preview::Data::Photo(pic) => {
+                            Preview::Photo(ctx.load_texture("vista", pic, Default::default()))
+                        }
+                        preview::Data::Text(text) => Preview::Text(text),
+                    });
                 }
             }
-            if let Ok(text) = std::str::from_utf8(&data)
-                && !text.contains('\0')
-            {
-                return Ok(Preview::Text(text.chars().take(360).collect()));
-            }
-            Ok(Preview::Text(
-                data.chunks(8)
-                    .take(9)
-                    .map(|row| row.iter().map(|b| format!("{b:02X} ")).collect::<String>())
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            ))
+        }
+        if let Some(id) = self.focus
+            && self.preview.is_none()
+            && !self.preview_pending.contains(&id)
+            && loader.request(id, &self.items[id], false)
+        {
+            self.preview_pending.insert(id);
+        }
+        if (self.focus.is_some() && self.preview.is_none()) || !self.thumb_pending.is_empty() {
+            ctx.request_repaint_after(Duration::from_millis(50));
+        }
+    }
+    fn request_thumbnail(&mut self, ctx: &Context, id: usize) {
+        if !preview::can_thumbnail(&self.items[id])
+            || self.thumbs.contains_key(&id)
+            || self.thumb_pending.contains(&id)
+        {
+            return;
+        }
+        if self
+            .focus
+            .is_some_and(|i| self.preview.is_none() && !self.preview_pending.contains(&i))
+        {
+            return;
+        }
+        if let Some(loader) = &self.loader
+            && loader.request(id, &self.items[id], true)
+        {
+            self.thumb_pending.insert(id);
+        }
+        ctx.request_repaint_after(Duration::from_millis(50));
+    }
+    fn move_focus(&self, step: isize) -> Option<usize> {
+        if self.visible.is_empty() {
+            return None;
+        }
+        let idx = self
+            .focus
+            .and_then(|id| self.visible.iter().position(|i| *i == id));
+        let target = match idx {
+            Some(i) => i.saturating_add_signed(step).min(self.visible.len() - 1),
+            None if step < 0 => self.visible.len() - 1,
+            None => 0,
         };
-        self.preview = Some(read().unwrap_or_else(|e| Preview::Text(e.to_string())))
+        Some(self.visible[target])
     }
 }
 struct App {
@@ -437,13 +504,15 @@ impl App {
         txt(&p, 64., 40., "Rescata", -22., INK);
         let result = self.page == 5;
         if result {
-            if btn(
-                ui,
-                rect(17., 85., w - 34., 36.),
-                "Volver a discos",
-                "back",
-                false,
-            ) {
+            if self.job.is_none()
+                && btn(
+                    ui,
+                    rect(17., 85., w - 34., 36.),
+                    "Volver a discos",
+                    "back",
+                    false,
+                )
+            {
                 self.page = 0;
                 self.message = None
             }
@@ -945,7 +1014,7 @@ impl App {
  ("Antes de empezar",["Deja de usar la unidad si has perdido datos. Guarda lo recuperado en otro disco físico.","Rescate sustituye sectores ilegibles por ceros. Guarda el mapa .rescate junto a la imagen."]),
  ("1. Selecciona un origen",["Abre una imagen plana o un dispositivo con permisos de lectura. Puedes practicar con la tarjeta incluida.","Para conservar el original, crea una copia byte a byte y analiza esa imagen."]),
  ("2. Busca y revisa",["El rápido lee estructuras FAT, exFAT, NTFS, ext, HFS+ y APFS. APFS incluye instantáneas legibles.","El profundo reconoce fotos, documentos, audio, vídeo, archivos comprimidos y bases SQLite."]),
- ("3. Guarda los archivos",["Pulsa una fila para previsualizarla. Marca las casillas y elige una carpeta en otra unidad.","Los datos fragmentados o sobrescritos pueden faltar o estar incompletos. Comprueba los resultados."]),
+ ("3. Guarda los archivos",["Explora en lista o cuadrícula durante el análisis. Usa las flechas y marca los archivos que quieras guardar.","Los datos fragmentados o sobrescritos pueden faltar o estar incompletos. Comprueba los resultados."]),
  ("Sesiones y privacidad",["Una sesión conserva la lista y las posiciones. Necesitarás el mismo origen para volver a abrirla.","Abre solo sesiones de confianza. El tratamiento de datos se realiza en tu equipo."]),
  ("Rescata 0.5.0",["Software libre bajo la licencia GNU GPL, versión 3 o posterior.","En Discos cifrados puedes consultar las opciones de apertura con tu clave."])
  ].iter().enumerate(){
@@ -980,11 +1049,12 @@ impl App {
             &p,
             x,
             58.,
-            &shortened(&p, &head, 14., a.width() - 250.),
+            &shortened(&p, &head, 14., a.width() - 355.),
             14.,
             SUB,
         );
-        if !self.r.items.is_empty()
+        if self.job.is_none()
+            && !self.r.items.is_empty()
             && btn(
                 ui,
                 rect(end - 153., 22., 153., 35.),
@@ -1001,8 +1071,26 @@ impl App {
                 Err(e) => self.report(e, true),
             }
         }
+        let mut view_changed = false;
+        for (grid, label, left, width) in [
+            (false, "Lista", end - 333., 71.),
+            (true, "Cuadrícula", end - 258., 101.),
+        ] {
+            if btn(
+                ui,
+                rect(left, 22., width, 35.),
+                label,
+                "",
+                self.r.grid == grid,
+            ) && self.r.grid != grid
+            {
+                self.r.grid = grid;
+                view_changed = true;
+            }
+        }
         line(&p, pos2(a.left(), 81.), pos2(a.right(), 81.));
         let mut reset = false;
+        let mut editing = false;
         ui.scope_builder(
             UiBuilder::new().max_rect(rect(x, 97., end - x, 38.)),
             |ui| {
@@ -1017,6 +1105,7 @@ impl App {
                             .hint_text("Buscar nombre o extensión"),
                     );
                     self.r.dirty |= response.changed();
+                    editing = response.has_focus();
                     ComboBox::from_id_salt("extension")
                         .width(106.)
                         .truncate()
@@ -1093,7 +1182,54 @@ impl App {
             self.r.dirty = true;
         }
         self.r.update();
+        let mut next_scroll = None;
+        let cols = if self.r.grid {
+            ((w - 5.) / 126.).floor().max(1.) as usize
+        } else {
+            1
+        };
+        let row_height = if self.r.grid { 134. } else { 46. };
         let bottom = h - 82.;
+        if view_changed {
+            // Preserve the focused item's place in the newly selected layout.
+            let height = bottom - 192.;
+            let offset = self
+                .r
+                .focus
+                .and_then(|id| self.r.visible.iter().position(|i| *i == id))
+                .map_or(0., |idx| {
+                    ((idx / cols) as f32 * row_height - (height - row_height) / 2.).max(0.)
+                });
+            self.r.scroll_y = offset;
+            next_scroll = Some(offset);
+        }
+        if ui.is_enabled() && !editing && !ui.ctx().memory(|m| m.any_popup_open()) {
+            let step = ui.input_mut(|input| {
+                [
+                    (Key::ArrowLeft, -1),
+                    (Key::ArrowRight, 1),
+                    (Key::ArrowUp, -(cols as isize)),
+                    (Key::ArrowDown, cols as isize),
+                ]
+                .into_iter()
+                .find_map(|(key, step)| input.consume_key(Modifiers::NONE, key).then_some(step))
+            });
+            if let Some(step) = step
+                && let Some(id) = self.r.move_focus(step)
+            {
+                self.r.preview(id);
+                if let Some(idx) = self.r.visible.iter().position(|i| *i == id) {
+                    let y = (idx / cols) as f32 * row_height;
+                    let height = bottom - 192.;
+                    if y < self.r.scroll_y {
+                        next_scroll = Some(y);
+                    } else if y + row_height > self.r.scroll_y + height {
+                        next_scroll = Some((y + row_height - height).max(0.));
+                    }
+                }
+            }
+        }
+        self.r.poll_previews(ui.ctx());
         let hdr = rect(x, 149., w, 35.);
         p.rect_filled(hdr, 6, BG);
         let all = !self.r.visible.is_empty()
@@ -1107,8 +1243,17 @@ impl App {
                 }
             }
         }
-        txt(&p, x + 39., 166., "Nombre", -12., SUB);
-        txt(&p, x + w - 192., 166., "Estado", -12., SUB);
+        txt(
+            &p,
+            x + 39.,
+            166.,
+            if self.r.grid { "Archivos" } else { "Nombre" },
+            -12.,
+            SUB,
+        );
+        if !self.r.grid {
+            txt(&p, x + w - 192., 166., "Estado", -12., SUB);
+        }
         if click(ui, rect(x + w - 89., 149., 89., 35.)).clicked() {
             self.r.by_size = !self.r.by_size;
             self.r.dirty = true
@@ -1158,70 +1303,191 @@ impl App {
             UiBuilder::new().max_rect(rect(x, 187., w, bottom - 192.)),
             |ui| {
                 ui.spacing_mut().item_spacing.y = 0.;
-                ScrollArea::vertical()
-                    .id_salt("archivos")
-                    .auto_shrink([false, false])
-                    .show_rows(ui, 46., self.r.visible.len(), |ui, range| {
-                        for j in range {
-                            let i = self.r.visible[j];
-                            let item = &self.r.items[i];
-                            let (row, _) =
-                                ui.allocate_exact_size(vec2(w - 5., 46.), Sense::hover());
-                            let click_area = Rect::from_min_max(row.min + vec2(34., 0.), row.max);
-                            let response = ui
-                                .interact(click_area, ui.id().with(("row", i)), Sense::click())
-                                .on_hover_cursor(CursorIcon::PointingHand);
-                            let pp = ui.painter().clone();
-                            let y = row.center().y;
-                            if self.r.focus == Some(i) || response.hovered() {
-                                pp.rect_filled(
-                                    row,
-                                    6,
-                                    if self.r.focus == Some(i) { PALE } else { BG },
+                let mut scroll = ScrollArea::vertical()
+                    .id_salt(("archivos", self.r.grid))
+                    .auto_shrink([false, false]);
+                if let Some(offset) = next_scroll {
+                    scroll = scroll.vertical_scroll_offset(offset);
+                }
+                let output = scroll.show_rows(
+                    ui,
+                    row_height,
+                    self.r.visible.len().div_ceil(cols),
+                    |ui, range| {
+                        if self.r.grid {
+                            let tile_w = (w - 5.) / cols as f32;
+                            for j in range {
+                                let (row, _) = ui
+                                    .allocate_exact_size(vec2(w - 5., row_height), Sense::hover());
+                                for column in 0..cols {
+                                    let Some(&i) = self.r.visible.get(j * cols + column) else {
+                                        break;
+                                    };
+                                    if ui.is_enabled() {
+                                        self.r.request_thumbnail(ui.ctx(), i);
+                                    }
+                                    let item = &self.r.items[i];
+                                    let card = rect(
+                                        row.left() + column as f32 * tile_w + 3.,
+                                        row.top() + 3.,
+                                        tile_w - 6.,
+                                        row_height - 6.,
+                                    );
+                                    let response = ui
+                                        .interact(card, ui.id().with(("tile", i)), Sense::click())
+                                        .on_hover_cursor(CursorIcon::PointingHand);
+                                    let pp = ui.painter().clone();
+                                    pp.rect_filled(
+                                        card,
+                                        7,
+                                        if self.r.focus == Some(i) {
+                                            PALE
+                                        } else if response.hovered() {
+                                            BG
+                                        } else {
+                                            WHITE
+                                        },
+                                    );
+                                    border(
+                                        &pp,
+                                        card,
+                                        7,
+                                        if self.r.focus == Some(i) { BLUE } else { RULE },
+                                    );
+                                    let thumb = rect(
+                                        card.left() + 7.,
+                                        card.top() + 6.,
+                                        card.width() - 14.,
+                                        76.,
+                                    );
+                                    if let Some(Some(t)) = self.r.thumbs.get(&i) {
+                                        let sz = t.size_vec2();
+                                        let scale =
+                                            (thumb.width() / sz.x).min(thumb.height() / sz.y);
+                                        pp.image(
+                                            t.id(),
+                                            Rect::from_center_size(thumb.center(), sz * scale),
+                                            rect(0., 0., 1., 1.),
+                                            WHITE,
+                                        );
+                                    } else {
+                                        icon(
+                                            &pp,
+                                            thumb.center(),
+                                            [
+                                                "file", "photo", "file", "video", "sound",
+                                                "folder", "file",
+                                            ][item.group()],
+                                            32.,
+                                            MUTED,
+                                        );
+                                    }
+                                    if response.clicked() {
+                                        focus = Some(i);
+                                    }
+                                    response.on_hover_text(item.relative());
+                                    if checkbox(
+                                        ui,
+                                        card.left_top() + vec2(15., 15.),
+                                        self.r.selected.contains(&i),
+                                    ) && !self.r.selected.remove(&i)
+                                    {
+                                        self.r.selected.insert(i);
+                                        focus = Some(i);
+                                    }
+                                    txt(
+                                        &pp,
+                                        card.left() + 8.,
+                                        card.bottom() - 31.,
+                                        &shortened(&pp, &item.name, 12., card.width() - 12.),
+                                        12.,
+                                        INK,
+                                    );
+                                    txt(
+                                        &pp,
+                                        card.left() + 8.,
+                                        card.bottom() - 13.,
+                                        &shortened(
+                                            &pp,
+                                            &format!(
+                                                "{} · {}",
+                                                size(item.len),
+                                                STATUS[item.status]
+                                            ),
+                                            10.5,
+                                            card.width() - 12.,
+                                        ),
+                                        10.5,
+                                        SUB,
+                                    );
+                                }
+                            }
+                        } else {
+                            for j in range {
+                                let i = self.r.visible[j];
+                                let item = &self.r.items[i];
+                                let (row, _) =
+                                    ui.allocate_exact_size(vec2(w - 5., 46.), Sense::hover());
+                                let click_area =
+                                    Rect::from_min_max(row.min + vec2(34., 0.), row.max);
+                                let response = ui
+                                    .interact(click_area, ui.id().with(("row", i)), Sense::click())
+                                    .on_hover_cursor(CursorIcon::PointingHand);
+                                let pp = ui.painter().clone();
+                                let y = row.center().y;
+                                if self.r.focus == Some(i) || response.hovered() {
+                                    pp.rect_filled(
+                                        row,
+                                        6,
+                                        if self.r.focus == Some(i) { PALE } else { BG },
+                                    );
+                                }
+                                if response.clicked() {
+                                    focus = Some(i)
+                                }
+                                response.on_hover_text(item.relative());
+                                if checkbox(ui, pos2(x + 17., y), self.r.selected.contains(&i))
+                                    && !self.r.selected.remove(&i)
+                                {
+                                    self.r.selected.insert(i);
+                                    focus = Some(i)
+                                }
+                                icon(
+                                    &pp,
+                                    pos2(x + 49., y),
+                                    ["file", "photo", "file", "video", "sound", "folder", "file"]
+                                        [item.group()],
+                                    19.,
+                                    BLUE,
                                 );
+                                txt(
+                                    &pp,
+                                    x + 66.,
+                                    y,
+                                    &shortened(&pp, &item.name, 14., w - 264.),
+                                    14.,
+                                    INK,
+                                );
+                                txt(
+                                    &pp,
+                                    x + w - 192.,
+                                    y,
+                                    STATUS[item.status],
+                                    12.5,
+                                    [c(0xb36210), c(0x128068), BLUE, SUB, BLUE, SUB][item.status],
+                                );
+                                right(&pp, x + w - 13., y, &size(item.len), 13., SUB);
+                                line(&pp, row.left_bottom(), row.right_bottom());
                             }
-                            if response.clicked() {
-                                focus = Some(i)
-                            }
-                            response.on_hover_text(item.relative());
-                            if checkbox(ui, pos2(x + 17., y), self.r.selected.contains(&i))
-                                && !self.r.selected.remove(&i)
-                            {
-                                self.r.selected.insert(i);
-                                focus = Some(i)
-                            }
-                            icon(
-                                &pp,
-                                pos2(x + 49., y),
-                                ["file", "photo", "file", "video", "sound", "folder", "file"]
-                                    [item.group()],
-                                19.,
-                                BLUE,
-                            );
-                            txt(
-                                &pp,
-                                x + 66.,
-                                y,
-                                &shortened(&pp, &item.name, 14., w - 264.),
-                                14.,
-                                INK,
-                            );
-                            txt(
-                                &pp,
-                                x + w - 192.,
-                                y,
-                                STATUS[item.status],
-                                12.5,
-                                [c(0xb36210), c(0x128068), BLUE, SUB, BLUE, SUB][item.status],
-                            );
-                            right(&pp, x + w - 13., y, &size(item.len), 13., SUB);
-                            line(&pp, row.left_bottom(), row.right_bottom());
                         }
-                    });
+                    },
+                );
+                self.r.scroll_y = output.state.offset.y;
             },
         );
         if let Some(i) = focus {
-            self.r.preview(ui.ctx(), i)
+            self.r.preview(i);
+            self.r.poll_previews(ui.ctx());
         }
         p.rect_filled(
             rect(split, 148., a.right() - split, bottom - 148.),
@@ -1231,6 +1497,7 @@ impl App {
         line(&p, pos2(split, 148.), pos2(split, bottom));
         let cx = l + ww / 2.;
         txt(&p, l, 167., "Vista previa", -14., INK);
+        right(&p, end, 167., "← ↑ ↓ →", 13., SUB);
         let preview = rect(l, 196., ww, (h - 475.).clamp(150., 260.));
         match self.r.preview.as_ref() {
             Some(Preview::Photo(t)) => {
@@ -1254,7 +1521,11 @@ impl App {
                     &p,
                     cx,
                     preview.center().y + 38.,
-                    "Selecciona un archivo",
+                    if self.r.focus.is_some() {
+                        "Cargando vista previa…"
+                    } else {
+                        "Selecciona un archivo"
+                    },
                     14.,
                     SUB,
                 )
@@ -1323,7 +1594,7 @@ impl App {
             SUB,
         );
         let recover = rect(end - 203., h - 63., 203., 44.);
-        if n > 0 {
+        if n > 0 && self.job.is_none() {
             if btn(ui, recover, "Recuperar archivos", "save", true)
                 && let Some(dir) = rfd::FileDialog::new()
                     .set_title("Elige una carpeta en otra unidad")
@@ -1482,7 +1753,11 @@ impl App {
                 let mut a = full;
                 a.min.x += side;
                 ui.scope_builder(UiBuilder::new().max_rect(full), |ui| {
-                    if self.job.is_some() {
+                    if self
+                        .job
+                        .as_ref()
+                        .is_some_and(|job| self.page != 5 || job.label != "Analizando")
+                    {
                         ui.disable()
                     }
                     self.nav(ui, rect(0., 0., side, full.height()));
@@ -1640,6 +1915,179 @@ mod ui_tests {
         press(&ctx, &mut a, 90., 144.);
         assert_eq!(a.page, 0);
     }
+    fn key(ctx: &Context, app: &mut App, key: Key) {
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed: false,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+    }
+    #[test]
+    fn switching_views_keeps_deep_focus_visible() {
+        let ctx = Context::default();
+        setup(&ctx);
+        let mut a = App::new(None);
+        a.detect = None;
+        a.page = 5;
+        a.r.source = Some(Source::sample());
+        a.r.items = (0..150)
+            .map(|i| Item {
+                name: format!("item-{i}.txt"),
+                pos: 0,
+                len: 16,
+                status: 1,
+                record: Default::default(),
+            })
+            .collect();
+        a.r.dirty = true;
+        a.r.preview(79);
+        a.r.selected.insert(80);
+        frame(&ctx, &mut a, vec![]);
+        key(&ctx, &mut a, Key::ArrowDown);
+        assert_eq!(a.r.focus, Some(80));
+        assert!(a.r.scroll_y > 2500.);
+        press(&ctx, &mut a, 930., 39.);
+        assert!(a.r.grid);
+        assert_eq!(a.r.focus, Some(80));
+        assert!(a.r.selected.contains(&80));
+        let viewport_height = 740. - 82. - 192.;
+        let side = (1160_f32 * 0.202).clamp(205., 245.);
+        let width = 1160. - side;
+        let gallery_width = width - (width * 0.32).clamp(260., 325.) - 40.;
+        let cols = ((gallery_width - 5.) / 126.).floor().max(1.) as usize;
+        let grid_y = (80 / cols) as f32 * 134.;
+        assert!(
+            grid_y >= a.r.scroll_y && grid_y + 134. <= a.r.scroll_y + viewport_height,
+            "grid offset: {}",
+            a.r.scroll_y
+        );
+        press(&ctx, &mut a, 835., 39.);
+        assert!(!a.r.grid);
+        assert_eq!(a.r.focus, Some(80));
+        assert!(a.r.selected.contains(&80));
+        let list_y = 80. * 46.;
+        assert!(
+            list_y >= a.r.scroll_y && list_y + 46. <= a.r.scroll_y + viewport_height,
+            "list offset: {}",
+            a.r.scroll_y
+        );
+    }
+    #[test]
+    fn browse_during_scan_and_keep_selection() {
+        let ctx = Context::default();
+        setup(&ctx);
+        let mut a = App::new(None);
+        a.detect = None;
+        let sample = Source::sample();
+        let actual = engine::start(sample.clone(), Work::Scan(0));
+        let mut items = Vec::new();
+        loop {
+            match actual.rx.recv_timeout(Duration::from_secs(3)).unwrap() {
+                Notice::Found(item) => items.push(item),
+                Notice::Done(result) => {
+                    result.unwrap();
+                    break;
+                }
+                _ => {}
+            }
+        }
+        // Retain a live scan job while delivering real, already-found sample items.
+        let (tx, rx) = mpsc::channel();
+        let state = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
+        a.job = Some(Job {
+            converted: None,
+            state: state.clone(),
+            rx,
+            label: "Analizando",
+        });
+        a.r.source = Some(sample);
+        a.page = 5;
+        let photos: Vec<_> = items
+            .iter()
+            .filter(|i| preview::can_thumbnail(i))
+            .cloned()
+            .collect();
+        assert!(photos.len() >= 2);
+        for item in &photos {
+            tx.send(Notice::Found(item.clone())).unwrap();
+        }
+        frame(&ctx, &mut a, vec![]);
+        assert!(a.job.is_some());
+        press(&ctx, &mut a, 365., 210.);
+        assert_eq!(a.r.focus, Some(0));
+        key(&ctx, &mut a, Key::ArrowRight);
+        assert_eq!(a.r.focus, Some(1));
+        a.r.selected.insert(1);
+        // Change view without discarding focus or recovery selection.
+        press(&ctx, &mut a, 930., 39.);
+        assert!(a.r.grid);
+        assert_eq!(a.r.focus, Some(1));
+        assert!(a.r.selected.contains(&1));
+        // Grid checkbox and arrow navigation remain independent of recovery selection.
+        press(&ctx, &mut a, 276., 205.);
+        assert!(a.r.selected.contains(&0));
+        press(&ctx, &mut a, 276., 205.);
+        assert!(!a.r.selected.contains(&0));
+        assert!(a.r.selected.contains(&1));
+        // Search field must retain arrow keys for editing rather than changing preview.
+        press(&ctx, &mut a, 300., 115.);
+        let focused = a.r.focus;
+        key(&ctx, &mut a, Key::ArrowRight);
+        assert_eq!(a.r.focus, focused);
+        press(&ctx, &mut a, 440., 240.);
+        // Another result arrives during the scan, including a non-image type.
+        tx.send(Notice::Found(
+            items.iter().find(|i| i.group() != 1).unwrap().clone(),
+        ))
+        .unwrap();
+        frame(&ctx, &mut a, vec![]);
+        assert_eq!(a.r.visible.len(), photos.len() + 1);
+        key(&ctx, &mut a, Key::ArrowLeft);
+        assert_eq!(a.r.focus, Some(0));
+        for _ in 0..100 {
+            if a.r.thumbs.get(&0).is_some_and(|x| x.is_some())
+                && matches!(a.r.preview, Some(Preview::Photo(_)))
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            frame(&ctx, &mut a, vec![]);
+        }
+        assert!(a.r.thumbs.get(&0).is_some_and(|x| x.is_some()));
+        assert!(matches!(a.r.preview, Some(Preview::Photo(_))));
+        assert!(a.job.is_some());
+        // Back is blocked, but pause and resume still work.
+        press(&ctx, &mut a, 88., 100.);
+        assert_eq!(a.page, 5);
+        press(&ctx, &mut a, 980., 680.);
+        assert_eq!(state.load(Ordering::Relaxed), 1);
+        press(&ctx, &mut a, 980., 680.);
+        assert_eq!(state.load(Ordering::Relaxed), 0);
+        press(&ctx, &mut a, 835., 39.);
+        assert!(!a.r.grid);
+        assert!(a.r.selected.contains(&1));
+        tx.send(Notice::Done(Ok("Análisis terminado".into())))
+            .unwrap();
+        frame(&ctx, &mut a, vec![]);
+        assert!(a.job.is_none());
+    }
     #[test]
     fn sample_workflow() {
         let ctx = Context::default();
@@ -1668,6 +2116,13 @@ mod ui_tests {
         press(&ctx, &mut a, 90., 239.);
         assert_eq!(a.r.visible.len(), 4);
         press(&ctx, &mut a, 365., 210.);
+        for _ in 0..100 {
+            if a.r.preview.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            frame(&ctx, &mut a, vec![]);
+        }
         assert!(matches!(a.r.preview, Some(Preview::Photo(_))));
         #[cfg(target_os = "macos")]
         if std::env::var_os("RESCATA_TEST_SHOTS").is_some() {
