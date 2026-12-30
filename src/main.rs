@@ -1071,6 +1071,7 @@ impl App {
                 Err(e) => self.report(e, true),
             }
         }
+        let mut view_changed = false;
         for (grid, label, left, width) in [
             (false, "Lista", end - 333., 71.),
             (true, "Cuadrícula", end - 258., 101.),
@@ -1084,7 +1085,7 @@ impl App {
             ) && self.r.grid != grid
             {
                 self.r.grid = grid;
-                self.r.scroll_y = 0.;
+                view_changed = true;
             }
         }
         line(&p, pos2(a.left(), 81.), pos2(a.right(), 81.));
@@ -1189,6 +1190,19 @@ impl App {
         };
         let row_height = if self.r.grid { 134. } else { 46. };
         let bottom = h - 82.;
+        if view_changed {
+            // Preserve the focused item's place in the newly selected layout.
+            let height = bottom - 192.;
+            let offset = self
+                .r
+                .focus
+                .and_then(|id| self.r.visible.iter().position(|i| *i == id))
+                .map_or(0., |idx| {
+                    ((idx / cols) as f32 * row_height - (height - row_height) / 2.).max(0.)
+                });
+            self.r.scroll_y = offset;
+            next_scroll = Some(offset);
+        }
         if ui.is_enabled() && !editing && !ui.ctx().memory(|m| m.any_popup_open()) {
             let step = ui.input_mut(|input| {
                 [
@@ -1923,6 +1937,56 @@ mod ui_tests {
                 repeat: false,
                 modifiers: Modifiers::NONE,
             }],
+        );
+    }
+    #[test]
+    fn switching_views_keeps_deep_focus_visible() {
+        let ctx = Context::default();
+        setup(&ctx);
+        let mut a = App::new(None);
+        a.detect = None;
+        a.page = 5;
+        a.r.source = Some(Source::sample());
+        a.r.items = (0..150)
+            .map(|i| Item {
+                name: format!("item-{i}.txt"),
+                pos: 0,
+                len: 16,
+                status: 1,
+                record: Default::default(),
+            })
+            .collect();
+        a.r.dirty = true;
+        a.r.preview(79);
+        a.r.selected.insert(80);
+        frame(&ctx, &mut a, vec![]);
+        key(&ctx, &mut a, Key::ArrowDown);
+        assert_eq!(a.r.focus, Some(80));
+        assert!(a.r.scroll_y > 2500.);
+        press(&ctx, &mut a, 930., 39.);
+        assert!(a.r.grid);
+        assert_eq!(a.r.focus, Some(80));
+        assert!(a.r.selected.contains(&80));
+        let viewport_height = 740. - 82. - 192.;
+        let side = (1160_f32 * 0.202).clamp(205., 245.);
+        let width = 1160. - side;
+        let gallery_width = width - (width * 0.32).clamp(260., 325.) - 40.;
+        let cols = ((gallery_width - 5.) / 126.).floor().max(1.) as usize;
+        let grid_y = (80 / cols) as f32 * 134.;
+        assert!(
+            grid_y >= a.r.scroll_y && grid_y + 134. <= a.r.scroll_y + viewport_height,
+            "grid offset: {}",
+            a.r.scroll_y
+        );
+        press(&ctx, &mut a, 835., 39.);
+        assert!(!a.r.grid);
+        assert_eq!(a.r.focus, Some(80));
+        assert!(a.r.selected.contains(&80));
+        let list_y = 80. * 46.;
+        assert!(
+            list_y >= a.r.scroll_y && list_y + 46. <= a.r.scroll_y + viewport_height,
+            "list offset: {}",
+            a.r.scroll_y
         );
     }
     #[test]
